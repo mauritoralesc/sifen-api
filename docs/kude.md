@@ -122,7 +122,7 @@ Ver [docs/metodos-de-pago.md](./metodos-de-pago.md) para la referencia completa.
 | `descripcion`    | string     | Descripción (requerido)                  |
 | `cantidad`       | BigDecimal | Cantidad. Default 1                      |
 | `precioUnitario` | BigDecimal | Precio unitario (requerido)              |
-| `descuento`      | BigDecimal | Descuento por ítem (opcional, default 0) |
+| `descuento`      | BigDecimal | Descuento por ítem (opcional, default 0). Se envía a SIFEN y se resta del monto de la línea, pero no tiene columna propia en el KUDE |
 | `ivaTipo`        | int        | 1=Gravado, 3=Exento                      |
 | `iva`            | BigDecimal | Tasa de IVA: 5 ó 10                      |
 | `unidadMedida`   | int        | Código SET de unidad de medida (ej. `77` = UNI); se imprime su abreviatura en la columna U.M. |
@@ -210,9 +210,9 @@ El KUDE sigue el formato gráfico de la SET, en este orden:
 2. **Emisor** — izquierda: logo, razón social, dirección, ciudad, teléfono, email y actividad económica; derecha: RUC, Timbrado Nº, Fecha Inicio de Vigencia, tipo de documento y número `001-001-0000001`.
 3. **Emisión / receptor** — izquierda: fecha y hora de emisión, condición de venta con casillas Contado/Crédito (o motivo de emisión en NC/ND), cuotas, moneda, tipo de cambio y cajero; derecha: RUC/documento, nombre o razón social, dirección, teléfono, correo, tipo de transacción y socio.
 4. **Documento asociado** — solo NC/ND.
-5. **Grilla de ítems** — `Cod. | Descripción | U.M. | Cant. | Precio Unitario | Descuento | Cotización | Valor de Venta (Exentas | 5% | 10%)`. La grilla se estira hasta el pie de la página. Si los ítems no entran en una página, la grilla continúa en la siguiente con el encabezado de columnas repetido.
+5. **Grilla de ítems** — `Cod. | Descripción | U.M. | Cant. | Precio Unitario | Valor de Venta (Exentas | 5% | 10%)`. La grilla se estira hasta el pie de la página. Si los ítems no entran en una página, la grilla continúa en la siguiente con el encabezado de columnas repetido.
 6. **Totales** — SUBTOTAL, TOTAL DE LA OPERACIÓN, TOTAL EN GUARANÍES (solo PYG), LIQUIDACIÓN IVA (5% / 10% / total) y monto en letras (`SON GS. (GUARANIES): ...`).
 7. **QR y CDC** — QR a la izquierda; a la derecha, la leyenda de consulta en `www.ekuatia.set.gov.py/consultas`, el CDC en grupos de 4 dígitos y el aviso de representación gráfica / 72 horas. Si `estado` no es `APROBADO*`, se agrega en rojo "Estado SIFEN: <estado> (<código>)".
 8. **Nota al pie** — `data.observacion`, si se envía.
 
-Montos con separador de miles `.` y decimales `,` (`185.301,00`).
+Montos con separador de miles `.`. En guaraníes (`PYG`) se imprimen sin decimales (`185.301`); en otras monedas, con 2 decimales y separador `,` (`185.301,00`). La cantidad conserva sus decimales si los tiene (`2,5`) y el tipo de cambio sigue la misma regla que los montos.

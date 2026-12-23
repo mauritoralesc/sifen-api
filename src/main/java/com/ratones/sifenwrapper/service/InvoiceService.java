@@ -58,10 +58,12 @@ public class InvoiceService {
     private final CompanyService companyService;
     private final KudeService kudeService;
     private final InvoiceEmailService invoiceEmailService;
+    private final CdcConciliador cdcConciliador;
     private final ElectronicDocumentRepository electronicDocumentRepository;
     private final SifenEventRepository sifenEventRepository;
     private final NotaCreditoValidator notaCreditoValidator;
     private final ReceptorValidator receptorValidator;
+    private final EntregaValidator entregaValidator;
     private final ObjectMapper objectMapper;
 
     // ─── Emisión DE (Recepción Síncrona) ──────────────────────────────────────
@@ -117,23 +119,26 @@ public class InvoiceService {
                     request.getData().getNumero());
 
             SifenConfig sifenConfig = sifenConfigFactory.getConfigForCurrentTenant();
-
-            if (request.getQr() != null && request.getQr().getCsc() != null) {
-                sifenConfig.setIdCSC(request.getQr().getIdCSC());
-                sifenConfig.setCSC(request.getQr().getCsc());
-            }
+            boolean cscOverride = request.getQr() != null && request.getQr().getCsc() != null;
 
             DocumentoElectronico de = SifenMapper.toDocumentoElectronico(request);
 
-            // Generar XML firmado + CDC + QR sin enviar a SIFEN
-            // Se usa el lock global porque la librería puede leer el config estático internamente
-            final String[] xmlResult = new String[1];
-            sifenConfigFactory.withSifenConfig(sifenConfig, () -> {
-                GenerationCtx ctx = GenerationCtx.getDefaultFromConfig(sifenConfig);
-                xmlResult[0] = de.generarXml(ctx, sifenConfig);
-                return null;
-            });
-            String xmlFirmado = xmlResult[0];
+            // Generar XML firmado + CDC + QR sin enviar a SIFEN.
+            // generarXml(ctx, config) usa el config explícito y nunca lee Sifen.getSifenConfig(), así
+            // que no necesita el lock global. Tomarlo hacía esperar a prepare detrás de llamadas lentas
+            // a SIFEN (hasta 45s de read-timeout) y el ERP cortaba antes de recibir el CDC.
+            // El override de CSC sí va bajo el lock: muta el config cacheado de la empresa, que las
+            // llamadas a SIFEN leen al regenerar el XML.
+            String xmlFirmado;
+            if (cscOverride) {
+                xmlFirmado = sifenConfigFactory.withSifenConfig(sifenConfig, () -> {
+                    sifenConfig.setIdCSC(request.getQr().getIdCSC());
+                    sifenConfig.setCSC(request.getQr().getCsc());
+                    return de.generarXml(GenerationCtx.getDefaultFromConfig(sifenConfig), sifenConfig);
+                });
+            } else {
+                xmlFirmado = de.generarXml(GenerationCtx.getDefaultFromConfig(sifenConfig), sifenConfig);
+            }
             String cdc = de.getId();
             String qrUrl = de.getEnlaceQR();
 
@@ -253,10 +258,32 @@ public class InvoiceService {
 
         ElectronicDocument doc = optDoc.get();
 
+        // RECHAZADO 1002 (duplicado), ERROR 0301 (lote no encolado) o ENVIO_INCIERTO: el DE
+        // pudo haber sido aprobado en un envío cuyo resultado no conocimos. Con refresh=true
+        // se confirma por consultaDE y, si SIFEN lo tiene, queda APROBADO.
+        if (refresh && esCandidatoAConciliar(doc)) {
+            try {
+                SifenConfig sifenConfig = sifenConfigFactory.getConfigForCompany(doc.getCompanyId());
+                if (cdcConciliador.consultar(sifenConfig, doc.getCdc()) == CdcConciliador.Resultado.APROBADO) {
+                    String estadoAnterior = doc.getEstado();
+                    registrarResultadoSifen(doc, "APROBADO", mensajesDuplicadoConciliado(), "consultaDE");
+                    doc.setProcessedAt(LocalDateTime.now());
+                    electronicDocumentRepository.save(doc);
+                    log.info("[STATUS-UPDATE] CDC: {} — {} → APROBADO (conciliado por consultaDE)", cdc, estadoAnterior);
+                    InvoiceEmailService.EmailDispatchResult emailResult = invoiceEmailService.sendApprovedEmail(doc);
+                    if (!emailResult.sent()) {
+                        log.warn("[EMAIL] No se envió correo para CDC {}: {}", cdc, emailResult.reason());
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Error al conciliar CDC {}: {}", cdc, e.getMessage());
+            }
+        }
+
         // Si refresh=true y el estado es ENVIADO, consultar a SIFEN para obtener el estado final.
         // NO consultar si está PREPARADO (aún no fue enviado, SIFEN respondería "No Existe").
         // IMPORTANTE: antes de consultar por CDC individual, verificar el estado del lote.
-        // Si el lote sigue en procesamiento (0361), la consulta CDC devuelve 0422
+        // Si el lote sigue en procesamiento (0361), la consulta CDC devuelve 0420
         // ("No Existe o Rechazado") aunque el documento sea válido — falso negativo.
         if (refresh && "ENVIADO".equals(doc.getEstado())) {
             try {
@@ -294,8 +321,7 @@ public class InvoiceService {
 
                     if ("0362".equals(codResLot)) {
                         // Lote concluido — leer resultado individual del CDC desde la respuesta del lote.
-                        // NO llamar consultaDE: SIFEN puede devolver 0422 por latencia o el código
-                        // inverted (0420) si el cliente está usando una versión anterior del wrapper.
+                        // consultaDE solo se usa para confirmar un 1002 (duplicado) sobre nuestro CDC.
                         java.util.List<TgResProcLote> resultados = respuestaLote.getgResProcLoteList();
                         if (resultados != null) {
                             for (TgResProcLote res : resultados) {
@@ -308,6 +334,10 @@ public class InvoiceService {
                                 if (!"DESCONOCIDO".equals(nuevoEstado)) {
                                     String estadoAnterior = doc.getEstado();
                                     List<MensajeSifenDTO> mensajes = mapearMensajes(res.getgResProc());
+                                    if (esDuplicadoPropioAprobado(sifenConfig, doc, nuevoEstado, mensajes)) {
+                                        nuevoEstado = "APROBADO";
+                                        mensajes = mensajesDuplicadoConciliado();
+                                    }
                                     registrarResultadoSifen(doc, nuevoEstado, mensajes, "consultaLoteDE");
                                     doc.setProcessedAt(LocalDateTime.now());
                                     electronicDocumentRepository.save(doc);
@@ -975,6 +1005,7 @@ public class InvoiceService {
 
         validarItemsDocumento(request.getData().getItems());
         receptorValidator.validar(request.getData());
+        entregaValidator.validar(request.getData());
     }
 
     private void validarItemsDocumento(List<ItemDTO> items) {
@@ -1078,9 +1109,10 @@ public class InvoiceService {
     /**
      * Mapea códigos de estado SIFEN de consulta DE a estados del documento local.
      * Usado por consultas CDC individuales (no lotes).
-     * Ver Manual Técnico SIFEN v150:
-     *   0420 = Documento Aprobado (consultaDE)
-     *   0422 = Documento No Existe en SIFEN o ha sido Rechazado (consultaDE)
+     * Códigos tal como responde SIFEN (verificado en producción 2026-12-21; antes
+     * estaban invertidos y un DE aprobado consultado por CDC quedaba RECHAZADO):
+     *   0422 = "CDC encontrado" (el DE existe aprobado)
+     *   0420 = "Documento No Existe en SIFEN o ha sido Rechazado"
      */
     String resolverEstadoDocumento(String codigoEstado) {
         if (codigoEstado == null) return "DESCONOCIDO";
@@ -1088,10 +1120,52 @@ public class InvoiceService {
             case "0260": return "APROBADO";
             case "0261": return "APROBADO_CON_OBSERVACION";
             case "0262": return "RECHAZADO";
-            case "0420": return "APROBADO";      // consultaDE: Documento Aprobado
-            case "0422": return "RECHAZADO";     // consultaDE: No Existe o Rechazado
+            case CdcConciliador.COD_CDC_ENCONTRADO: return "APROBADO";
+            case CdcConciliador.COD_NO_EXISTE: return "RECHAZADO";
             default: return "DESCONOCIDO";
         }
+    }
+
+    /** Código SIFEN de "Documento electrónico duplicado". */
+    static final String COD_DUPLICADO = "1002";
+
+    /**
+     * Un RECHAZADO con 1002 sobre nuestro propio CDC casi siempre significa que el DE
+     * ya fue aprobado en un envío anterior cuyo resultado no conocimos (timeout o
+     * respuesta no SOAP) y este es el reenvío. Lo confirma consultaDE: si SIFEN tiene
+     * el CDC, el documento está aprobado y no debe quedar como rechazado.
+     */
+    boolean esDuplicadoPropioAprobado(SifenConfig config, ElectronicDocument doc,
+                                      String nuevoEstado, List<MensajeSifenDTO> mensajes) {
+        if (!"RECHAZADO".equals(nuevoEstado) || mensajes == null) {
+            return false;
+        }
+        boolean duplicado = mensajes.stream().anyMatch(m -> COD_DUPLICADO.equals(m.getCodigo()));
+        if (!duplicado) {
+            return false;
+        }
+        boolean aprobado = cdcConciliador.consultar(config, doc.getCdc()) == CdcConciliador.Resultado.APROBADO;
+        if (aprobado) {
+            log.warn("[CONCILIAR] CDC {} rechazado 1002 en lote {} pero SIFEN ya lo tiene: queda APROBADO",
+                    doc.getCdc(), doc.getNroLote());
+        }
+        return aprobado;
+    }
+
+    static boolean esCandidatoAConciliar(ElectronicDocument doc) {
+        String estado = doc.getEstado();
+        String codigo = doc.getSifenCodigo();
+        return ("RECHAZADO".equals(estado) && COD_DUPLICADO.equals(codigo))
+                || ("ERROR".equals(estado) && "0301".equals(codigo))
+                || "ENVIO_INCIERTO".equals(estado);
+    }
+
+    List<MensajeSifenDTO> mensajesDuplicadoConciliado() {
+        return List.of(MensajeSifenDTO.builder()
+                .codigo(CdcConciliador.COD_CDC_ENCONTRADO)
+                .descripcion("CDC encontrado: el reenvío fue rechazado 1002 (duplicado) porque el DE "
+                        + "ya estaba aprobado por un envío anterior; conciliado por consultaDE")
+                .build());
     }
 
     /**
@@ -1380,6 +1454,15 @@ public class InvoiceService {
                 .orElseThrow(() -> new IllegalArgumentException("No se encontró documento con CDC: " + cdc));
 
         validarReenvio(doc);
+
+        // Un 1002/0301 puede ser un DE que SIFEN ya aprobó: reenviarlo solo volvería a
+        // dar 1002. Si consultaDE lo encuentra, se concilia a APROBADO y no se reencola.
+        if (esCandidatoAConciliar(doc)) {
+            DocumentStatusResponse conciliado = consultarEstadoLocal(cdc, true);
+            if (isApprovedState(conciliado.getEstado())) {
+                return conciliado;
+            }
+        }
 
         if (!force) {
             SifenRechazoClassifier.ClasificacionRechazo clasificacion =

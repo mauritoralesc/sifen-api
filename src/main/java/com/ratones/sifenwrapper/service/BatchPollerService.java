@@ -89,7 +89,7 @@ public class BatchPollerService {
 
             switch (codResLot != null ? codResLot : "") {
                 case "0362": // LOTE_CONCLUIDO
-                    procesarResultadoLote(docs, respuesta);
+                    procesarResultadoLote(docs, respuesta, config);
                     break;
 
                 case "0361": // EN PROCESAMIENTO
@@ -122,7 +122,8 @@ public class BatchPollerService {
     }
 
     private void procesarResultadoLote(List<ElectronicDocument> docs,
-                                       RespuestaConsultaLoteDE respuesta) {
+                                       RespuestaConsultaLoteDE respuesta,
+                                       SifenConfig config) {
         if (respuesta.getgResProcLoteList() == null || respuesta.getgResProcLoteList().isEmpty()) {
             log.warn("[BATCH-POLL] Lote concluido pero sin resultados por CDC");
             return;
@@ -152,6 +153,10 @@ public class BatchPollerService {
             String estadoAnterior = doc.getEstado();
 
             List<MensajeSifenDTO> mensajes = invoiceService.mapearMensajes(resultado.getgResProc());
+            if (invoiceService.esDuplicadoPropioAprobado(config, doc, nuevoEstado, mensajes)) {
+                nuevoEstado = "APROBADO";
+                mensajes = invoiceService.mensajesDuplicadoConciliado();
+            }
             invoiceService.registrarResultadoSifen(doc, nuevoEstado, mensajes, "consultaLoteDE");
             doc.setProcessedAt(ahora);
 

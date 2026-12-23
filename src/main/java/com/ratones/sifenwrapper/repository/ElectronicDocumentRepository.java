@@ -22,6 +22,8 @@ public interface ElectronicDocumentRepository extends JpaRepository<ElectronicDo
 
     List<ElectronicDocument> findByCompanyIdAndEstado(Long companyId, String estado);
 
+    List<ElectronicDocument> findByEstadoAndUpdatedAtBefore(String estado, LocalDateTime cutoff);
+
     List<ElectronicDocument> findByCompanyIdAndEstadoAndSifenCodigo(
             Long companyId, String estado, String sifenCodigo);
 

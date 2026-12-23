@@ -8,6 +8,7 @@ import com.roshka.sifen.internal.util.SifenUtil;
 import com.ratones.sifenwrapper.dto.request.*;
 import com.ratones.sifenwrapper.patch.TgCamIVAPatched;
 import com.ratones.sifenwrapper.patch.TgTotSubPatched;
+import com.ratones.sifenwrapper.util.ChequeNormalizer;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 
@@ -457,8 +458,9 @@ public class SifenMapper {
                 // Cheque (2)
                 else if (e.getTipo() == 2) {
                     TgPagCheq cheque = new TgPagCheq();
-                    cheque.setdNumCheq(e.getNumeroCheque());
-                    cheque.setdBcoEmi(e.getBancoEmisor());
+                    // dNumCheq: exactamente 8 caracteres; dBcoEmi: 4-20 (ver ChequeNormalizer).
+                    cheque.setdNumCheq(ChequeNormalizer.numero(e.getNumeroCheque()));
+                    cheque.setdBcoEmi(ChequeNormalizer.banco(e.getBancoEmisor()));
                     entrega.setgPagCheq(cheque);
                 }
                 entregas.add(entrega);

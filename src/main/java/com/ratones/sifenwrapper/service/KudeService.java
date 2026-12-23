@@ -63,8 +63,12 @@ public class KudeService {
     private static final float LOGO_MAX_WIDTH_PT = 170f;
     private static final float LOGO_MAX_HEIGHT_PT = 50f;
 
-    /** Cod. | Descripción | U.M. | Cant. | Precio Unitario | Descuento | Cotización | Exentas | 5% | 10% */
-    private static final float[] ITEM_WIDTHS = {7, 21, 5.5f, 5.5f, 11, 8.5f, 8.5f, 11, 11, 11};
+    /**
+     * Cod. | Descripción | U.M. | Cant. | Precio Unitario | Exentas | 5% | 10%.
+     * Cant./P. Unitario/Exentas angostas: con montos en PYG sin decimales entra hasta "99.999.999";
+     * la columna 10% lleva el TOTAL DE LA OPERACIÓN, por eso conserva más ancho.
+     */
+    private static final float[] ITEM_WIDTHS = {12, 38, 5, 4.5f, 9, 9, 11.25f, 11.25f};
 
     private static final DecimalFormatSymbols SIMBOLOS_PY = simbolosPy();
 
@@ -233,7 +237,7 @@ public class KudeService {
         BigDecimal tipoCambio = esGuaranies(data) ? BigDecimal.ZERO : tipoCambioDeEntregas(condicion);
         Paragraph monedaPara = campo("Moneda:", moneda);
         monedaPara.add(new Chunk("        Tipo de Cambio:  ", LABEL_FONT));
-        monedaPara.add(new Chunk(tipoCambio != null ? formatMonto(tipoCambio) : "", LABEL_FONT));
+        monedaPara.add(new Chunk(tipoCambio != null ? formatImporte(tipoCambio, esGuaranies(data)) : "", LABEL_FONT));
         leftCell.addElement(monedaPara);
 
         String globalOItem = esGuaranies(data) ? "Ninguno" : (tipoCambio != null ? "Global" : "");
@@ -350,7 +354,9 @@ public class KudeService {
         table.setSpacingBefore(SECTION_GAP);
         table.setHeaderRows(2);
 
-        String[] fijos = {"Cod.", "Descripción", "U.M.", "Cant.", "Precio\nUnitario", "Descuento", "Cotización"};
+        boolean guaranies = esGuaranies(req.getData());
+
+        String[] fijos = {"Cod.", "Descripción", "U.M.", "Cant.", "Precio\nUnitario"};
         for (String h : fijos) {
             PdfPCell cell = celdaEncabezado(h, Rectangle.BOX);
             cell.setRowspan(2);
@@ -369,7 +375,6 @@ public class KudeService {
             for (ItemDTO item : items) {
                 BigDecimal cantidad = item.getCantidad() != null ? item.getCantidad() : BigDecimal.ONE;
                 BigDecimal precioUnit = item.getPrecioUnitario() != null ? item.getPrecioUnitario() : BigDecimal.ZERO;
-                BigDecimal descuento = item.getDescuento() != null ? item.getDescuento() : BigDecimal.ZERO;
                 BigDecimal neto = montoNeto(item);
                 int columna = columnaIva(item);
 
@@ -377,12 +382,10 @@ public class KudeService {
                 addItemCell(table, vacio(item.getDescripcion()), Element.ALIGN_LEFT);
                 addItemCell(table, resolverUnidadMedida(item.getUnidadMedida()), Element.ALIGN_CENTER);
                 addItemCell(table, formatCantidad(cantidad), Element.ALIGN_CENTER);
-                addItemCell(table, formatMonto(precioUnit), Element.ALIGN_RIGHT);
-                addItemCell(table, formatMonto(descuento), Element.ALIGN_RIGHT);
-                addItemCell(table, formatMonto(BigDecimal.ZERO), Element.ALIGN_RIGHT);
-                addItemCell(table, formatMonto(columna == 0 ? neto : BigDecimal.ZERO), Element.ALIGN_RIGHT);
-                addItemCell(table, formatMonto(columna == 5 ? neto : BigDecimal.ZERO), Element.ALIGN_RIGHT);
-                addItemCell(table, formatMonto(columna == 10 ? neto : BigDecimal.ZERO), Element.ALIGN_RIGHT);
+                addItemCell(table, formatImporte(precioUnit, guaranies), Element.ALIGN_RIGHT);
+                addItemCell(table, formatImporte(columna == 0 ? neto : BigDecimal.ZERO, guaranies), Element.ALIGN_RIGHT);
+                addItemCell(table, formatImporte(columna == 5 ? neto : BigDecimal.ZERO, guaranies), Element.ALIGN_RIGHT);
+                addItemCell(table, formatImporte(columna == 10 ? neto : BigDecimal.ZERO, guaranies), Element.ALIGN_RIGHT);
             }
         }
 
@@ -408,32 +411,28 @@ public class KudeService {
         PdfPTable table = new PdfPTable(ITEM_WIDTHS.length);
         table.setWidths(ITEM_WIDTHS);
 
-        table.addCell(celdaTotal(new Phrase("SUBTOTAL", TOTAL_LABEL_FONT), 7, Element.ALIGN_LEFT, Rectangle.BOX));
-        table.addCell(celdaTotal(new Phrase(formatMonto(t.exenta()), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
-        table.addCell(celdaTotal(new Phrase(formatMonto(t.gravada5()), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
-        table.addCell(celdaTotal(new Phrase(formatMonto(t.gravada10()), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
+        int columnas = ITEM_WIDTHS.length;
+        int columnasEtiqueta = columnas - 3; // las 3 últimas son Exentas | 5% | 10%
 
-        table.addCell(celdaTotal(new Phrase("TOTAL DE LA OPERACIÓN:", TOTAL_LABEL_FONT), 9, Element.ALIGN_LEFT, Rectangle.BOX));
-        table.addCell(celdaTotal(new Phrase(formatMonto(t.total()), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
+        table.addCell(celdaTotal(new Phrase("SUBTOTAL", TOTAL_LABEL_FONT), columnasEtiqueta, Element.ALIGN_LEFT, Rectangle.BOX));
+        table.addCell(celdaTotal(new Phrase(formatImporte(t.exenta(), guaranies), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
+        table.addCell(celdaTotal(new Phrase(formatImporte(t.gravada5(), guaranies), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
+        table.addCell(celdaTotal(new Phrase(formatImporte(t.gravada10(), guaranies), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
+
+        table.addCell(celdaTotal(new Phrase("TOTAL DE LA OPERACIÓN:", TOTAL_LABEL_FONT), columnas - 1, Element.ALIGN_LEFT, Rectangle.BOX));
+        table.addCell(celdaTotal(new Phrase(formatImporte(t.total(), guaranies), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
 
         if (guaranies) {
-            table.addCell(celdaTotal(new Phrase("TOTAL EN GUARANÍES:", TOTAL_LABEL_FONT), 9, Element.ALIGN_LEFT, Rectangle.BOX));
+            table.addCell(celdaTotal(new Phrase("TOTAL EN GUARANÍES:", TOTAL_LABEL_FONT), columnas - 1, Element.ALIGN_LEFT, Rectangle.BOX));
             table.addCell(celdaTotal(new Phrase(formatEntero(t.total()), TOTAL_VALUE_FONT), 1, Element.ALIGN_RIGHT, Rectangle.BOX));
         }
 
         int escala = guaranies ? 0 : 2;
         BigDecimal liq5 = t.liquidacionIva5(escala);
         BigDecimal liq10 = t.liquidacionIva10(escala);
-        table.addCell(celdaTotal(new Phrase("LIQUIDACIÓN IVA:", TOTAL_LABEL_FONT), 2, Element.ALIGN_LEFT,
-                Rectangle.LEFT | Rectangle.TOP | Rectangle.BOTTOM));
-        table.addCell(celdaTotal(fraseLiquidacion("(5%)", liq5), 3, Element.ALIGN_LEFT,
-                Rectangle.TOP | Rectangle.BOTTOM));
-        table.addCell(celdaTotal(fraseLiquidacion("(10%)", liq10), 2, Element.ALIGN_LEFT,
-                Rectangle.TOP | Rectangle.BOTTOM));
-        table.addCell(celdaTotal(fraseLiquidacion("TOTAL IVA:", liq5.add(liq10)), 3, Element.ALIGN_LEFT,
-                Rectangle.RIGHT | Rectangle.TOP | Rectangle.BOTTOM));
+        table.addCell(buildFilaLiquidacion(liq5, liq10, guaranies, columnas));
 
-        table.addCell(celdaTotal(new Phrase(montoEnLetras(t.total(), req.getData()), LETRAS_FONT), 10,
+        table.addCell(celdaTotal(new Phrase(montoEnLetras(t.total(), req.getData()), LETRAS_FONT), columnas,
                 Element.ALIGN_LEFT, Rectangle.BOX));
 
         table.setKeepTogether(true);
@@ -442,10 +441,32 @@ public class KudeService {
         return table;
     }
 
-    private Phrase fraseLiquidacion(String etiqueta, BigDecimal monto) {
+    /**
+     * Fila "LIQUIDACIÓN IVA" como tabla anidada con anchos propios, para que su reparto no dependa
+     * de los anchos de la grilla de ítems (Cod./Descripción anchas desbalanceaban los colspans).
+     */
+    private PdfPCell buildFilaLiquidacion(BigDecimal liq5, BigDecimal liq10, boolean guaranies, int colspan)
+            throws DocumentException {
+        PdfPTable liq = new PdfPTable(4);
+        liq.setWidthPercentage(100);
+        liq.setWidths(new float[]{22, 26, 26, 26});
+        liq.addCell(celdaTotal(new Phrase("LIQUIDACIÓN IVA:", TOTAL_LABEL_FONT), 1, Element.ALIGN_LEFT, Rectangle.NO_BORDER));
+        liq.addCell(celdaTotal(fraseLiquidacion("(5%)", liq5, guaranies), 1, Element.ALIGN_LEFT, Rectangle.NO_BORDER));
+        liq.addCell(celdaTotal(fraseLiquidacion("(10%)", liq10, guaranies), 1, Element.ALIGN_LEFT, Rectangle.NO_BORDER));
+        liq.addCell(celdaTotal(fraseLiquidacion("TOTAL IVA:", liq5.add(liq10), guaranies), 1, Element.ALIGN_LEFT, Rectangle.NO_BORDER));
+
+        PdfPCell cell = new PdfPCell(liq);
+        estiloBorde(cell, Rectangle.BOX);
+        cell.setColspan(colspan);
+        cell.setBackgroundColor(BAND_BG);
+        cell.setPadding(0);
+        return cell;
+    }
+
+    private Phrase fraseLiquidacion(String etiqueta, BigDecimal monto, boolean guaranies) {
         Phrase p = new Phrase();
         p.add(new Chunk(etiqueta + "  ", TOTAL_LABEL_FONT));
-        p.add(new Chunk(formatMonto(monto), TOTAL_VALUE_FONT));
+        p.add(new Chunk(formatImporte(monto, guaranies), TOTAL_VALUE_FONT));
         return p;
     }
 
@@ -755,6 +776,11 @@ public class KudeService {
         DecimalFormat f = new DecimalFormat("#,##0.00", SIMBOLOS_PY);
         f.setRoundingMode(RoundingMode.HALF_UP);
         return f.format(value != null ? value : BigDecimal.ZERO);
+    }
+
+    /** Importe del documento: sin decimales en guaraníes ("185.301"), con 2 en otras monedas ("185.301,00"). */
+    private String formatImporte(BigDecimal value, boolean guaranies) {
+        return guaranies ? formatEntero(value) : formatMonto(value);
     }
 
     /** 185301 → "185.301" */

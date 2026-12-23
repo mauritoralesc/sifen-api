@@ -27,4 +27,11 @@ public class BatchProperties {
 
     /** Horas máximas para consultar un lote por WS consulta-lote. Después se consulta por CDC individual (default: 48h) */
     private int maxPollAgeHours = 48;
+
+    /**
+     * Segundos de espera antes de verificar por consultaDE un DE en ENVIO_INCIERTO
+     * (timeout o respuesta no SOAP al enviar el lote). Da tiempo a que SIFEN procese
+     * el lote que pudo haber recibido (default: 2 min).
+     */
+    private int uncertainRecheckSeconds = 120;
 }

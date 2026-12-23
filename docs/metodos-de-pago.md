@@ -74,8 +74,8 @@ Campos adicionales **requeridos**:
 
 | Campo | Tipo | Descripción |
 |-------|------|-------------|
-| `numeroCheque` | `string` | Número del cheque (se rellena con ceros a 8 dígitos) |
-| `bancoEmisor` | `string` | Nombre del banco emisor |
+| `numeroCheque` | `string` | Número del cheque. SIFEN (E631 `dNumCheq`) exige **exactamente 8 caracteres**: el wrapper quita separadores, recorta los ceros a la izquierda sobrantes (`006266257` → `06266257`) y completa con ceros (`6266257` → `06266257`). Con más de 8 caracteres significativos responde **400** (nunca trunca dígitos reales) |
+| `bancoEmisor` | `string` | Nombre del banco emisor. SIFEN (E632 `dBcoEmi`) admite 4 a 20 caracteres: se pasa a mayúsculas, se antepone `BANCO ` si tiene menos de 4 (`BNF` → `BANCO BNF`) y se trunca a 20 |
 
 ```json
 "condicion": {
@@ -283,4 +283,5 @@ Para crédito en cuotas (`tipo = 2`), agregar `cuotas`:
 |-------|-------|----------|
 | `gPagTarCD is null` | Tipo 3 o 4 sin `denominacionTarjeta` o `formaProcesamiento` | Enviar ambos campos obligatorios |
 | `gPagCheq is null` | Tipo 2 sin `numeroCheque` o `bancoEmisor` | Enviar ambos campos obligatorios |
+| 400 `condicion.entregas[N]: numeroCheque "…" inválido` | Número de cheque con más de 8 caracteres significativos | Corregir el número en el ERP; antes de esta validación SIFEN lo rechazaba en diferido con `0160` (`El valor … del elemento: dNumCheq es invalido`) |
 | Campo nulo en `dTiCamTiPag` | Moneda distinta de PYG sin `tipoCambio` | Enviar `tipoCambio` cuando `moneda != "PYG"` |

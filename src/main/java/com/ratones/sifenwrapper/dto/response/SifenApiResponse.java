@@ -28,9 +28,14 @@ public class SifenApiResponse<T> {
                 .build();
     }
 
+    /**
+     * {@code message} repite {@code error.descripcion}: los clientes (y docs/cdc-duplicado-400.md)
+     * leen {@code message} para detectar errores como el CDC duplicado.
+     */
     public static <T> SifenApiResponse<T> error(String message, String code) {
         return SifenApiResponse.<T>builder()
                 .success(false)
+                .message(message)
                 .error(ErrorDTO.builder().codigo(code).descripcion(message).build())
                 .build();
     }
