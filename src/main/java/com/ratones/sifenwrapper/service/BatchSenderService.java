@@ -212,10 +212,11 @@ public class BatchSenderService {
         }
     }
 
-    private void marcarEnvioIncierto(List<ElectronicDocument> docs, String motivo) {
+    void marcarEnvioIncierto(List<ElectronicDocument> docs, String motivo) {
         for (ElectronicDocument doc : docs) {
             doc.setEstado(ENVIO_INCIERTO);
-            doc.setSifenCodigo(ENVIO_INCIERTO);
+            // SIFEN no dio ningún código (y sifen_codigo admite 10 caracteres).
+            doc.setSifenCodigo(null);
             doc.setSifenMensaje(motivo + " Se verificará con consultaDE antes de reenviar.");
             documentRepository.save(doc);
         }

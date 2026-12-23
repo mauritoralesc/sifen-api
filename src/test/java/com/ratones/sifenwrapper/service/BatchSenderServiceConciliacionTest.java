@@ -85,6 +85,26 @@ class BatchSenderServiceConciliacionTest {
         verify(invoiceService, never()).registrarResultadoSifen(any(), anyString(), anyList(), anyString());
     }
 
+    /** Los valores tienen que entrar en las columnas: si no, el save falla y el DE se reenvía a ciegas. */
+    @Test
+    void marcarEnvioInciertoGuardaValoresQueEntranEnLasColumnas() throws Exception {
+        ElectronicDocument doc = incierto("CDC-TIMEOUT");
+        doc.setEstado("PREPARADO");
+
+        service.marcarEnvioIncierto(List.of(doc), "Read timed out.");
+
+        assertThat(doc.getEstado()).isEqualTo(BatchSenderService.ENVIO_INCIERTO);
+        assertThat(doc.getEstado().length()).isLessThanOrEqualTo(largo("estado"));
+        assertThat(doc.getSifenCodigo() == null ? 0 : doc.getSifenCodigo().length())
+                .isLessThanOrEqualTo(largo("sifenCodigo"));
+        verify(repo).save(doc);
+    }
+
+    private static int largo(String campo) throws Exception {
+        return ElectronicDocument.class.getDeclaredField(campo)
+                .getAnnotation(jakarta.persistence.Column.class).length();
+    }
+
     private static ElectronicDocument incierto(String cdc) {
         ElectronicDocument d = new ElectronicDocument();
         d.setCompanyId(34L);

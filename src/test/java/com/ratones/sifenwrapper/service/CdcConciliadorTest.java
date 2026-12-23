@@ -37,7 +37,7 @@ class CdcConciliadorTest {
     void candidatosAConciliar() {
         assertThat(InvoiceService.esCandidatoAConciliar(doc("RECHAZADO", "1002"))).isTrue();
         assertThat(InvoiceService.esCandidatoAConciliar(doc("ERROR", "0301"))).isTrue();
-        assertThat(InvoiceService.esCandidatoAConciliar(doc("ENVIO_INCIERTO", "ENVIO_INCIERTO"))).isTrue();
+        assertThat(InvoiceService.esCandidatoAConciliar(doc("ENVIO_INCIERTO", null))).isTrue();
         assertThat(InvoiceService.esCandidatoAConciliar(doc("RECHAZADO", "0160"))).isFalse();
         assertThat(InvoiceService.esCandidatoAConciliar(doc("APROBADO", "0260"))).isFalse();
     }
